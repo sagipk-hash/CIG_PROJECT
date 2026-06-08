@@ -190,9 +190,44 @@ const completeUpload = asyncHandler(async (req, res) => {
 
 const listEventMedia = asyncHandler(async (req, res) => {
   const eventId = validateUuid(req.params.eventId, "eventId");
+  const limit = req.query.limit === undefined ? null : Number(req.query.limit);
+  const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+
+  if (
+    (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 50)) ||
+    !Number.isInteger(offset) ||
+    offset < 0
+  ) {
+    throw new ApiError(400, "limit must be 1-50 and offset must be 0 or greater");
+  }
+
   await getVisibleEvent(req.app.locals.db, eventId, req.user);
-  const media = await mediaRepository.listByEvent(req.app.locals.db, eventId, req.user ? req.user.id : null);
-  res.status(200).json({ media });
+  let media = await mediaRepository.listByEvent(
+    req.app.locals.db,
+    eventId,
+    req.user ? req.user.id : null,
+    limit === null ? null : limit + 1,
+    offset
+  );
+  const hasMore = limit !== null && media.length > limit;
+
+  if (limit !== null) {
+    media = media.slice(0, limit);
+  }
+
+  res.status(200).json({
+    media,
+    ...(limit !== null
+      ? {
+          pagination: {
+            limit,
+            offset,
+            nextOffset: offset + media.length,
+            hasMore
+          }
+        }
+      : {})
+  });
 });
 
 const likeMedia = asyncHandler(async (req, res) => {

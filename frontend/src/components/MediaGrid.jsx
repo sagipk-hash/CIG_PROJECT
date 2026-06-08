@@ -1,12 +1,18 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Heart, MessageSquare, Star } from "lucide-react";
 import { apiRequest, API_BASE_URL } from "../api/client";
+
+const MEDIA_PAGE_SIZE = 12;
 
 function MediaGrid({ token, selectedEvent, refreshKey }) {
   const [mediaItems, setMediaItems] = useState([]);
   const [commentDrafts, setCommentDrafts] = useState({});
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const pageOffsetRef = useRef(0);
+  const observerRef = useRef(null);
 
   const getDisplayUrl = (url) => {
     if (!url) return "";
@@ -25,13 +31,23 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
     async function loadMedia() {
       if (!selectedEvent) {
         setMediaItems([]);
+        setHasMore(false);
+        pageOffsetRef.current = 0;
         return;
       }
       setIsLoading(true);
       setError("");
       try {
-        const response = await apiRequest(`/api/events/${selectedEvent.id}/media`, { token });
-        if (isMounted) setMediaItems(response.media || []);
+        const response = await apiRequest(
+          `/api/events/${selectedEvent.id}/media?limit=${MEDIA_PAGE_SIZE}&offset=0`,
+          { token }
+        );
+        if (isMounted) {
+          const media = response.media || [];
+          setMediaItems(media);
+          setHasMore(Boolean(response.pagination && response.pagination.hasMore));
+          pageOffsetRef.current = media.length;
+        }
       } catch (requestError) {
         if (isMounted) setError(requestError.message);
       } finally {
@@ -41,6 +57,43 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
     loadMedia();
     return () => { isMounted = false; };
   }, [selectedEvent, token, refreshKey]);
+
+  const loadMoreMedia = useCallback(async () => {
+    if (!selectedEvent || isLoading || isLoadingMore || !hasMore) {
+      return;
+    }
+
+    setIsLoadingMore(true);
+    setError("");
+    try {
+      const response = await apiRequest(
+        `/api/events/${selectedEvent.id}/media?limit=${MEDIA_PAGE_SIZE}&offset=${pageOffsetRef.current}`,
+        { token }
+      );
+      const media = response.media || [];
+      setMediaItems((items) => [...items, ...media]);
+      setHasMore(Boolean(response.pagination && response.pagination.hasMore));
+      pageOffsetRef.current += media.length;
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [hasMore, isLoading, isLoadingMore, selectedEvent, token]);
+
+  const loadMoreTriggerRef = useCallback((node) => {
+    if (observerRef.current) observerRef.current.disconnect();
+    if (!node || isLoading || isLoadingMore || !hasMore || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+
+    observerRef.current = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) {
+        loadMoreMedia();
+      }
+    });
+    observerRef.current.observe(node);
+  }, [hasMore, isLoading, isLoadingMore, loadMoreMedia]);
 
   async function downloadWatermarked(media) {
     // Ensure we are using the correct API base
@@ -128,6 +181,11 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
                 </div>
               </article>
             ))}
+            <div ref={loadMoreTriggerRef} className="h-8 md:col-span-2">
+              {isLoadingMore && (
+                <p className="text-center text-sm text-slate-500">Loading more media...</p>
+              )}
+            </div>
           </div>
         )}
       </div>

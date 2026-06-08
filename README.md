@@ -1,254 +1,215 @@
 # CIG Event Media Platform
 
-A full-stack event media management platform with AI-powered image tagging and face recognition. Built with Node.js/Express (backend), React/Vite (frontend), and Python/FastAPI (AI service).
+A full-stack event media platform for uploading, browsing, protecting, tagging, and downloading event photos and videos.
 
----
+## Architecture
 
-## 📁 Project Structure
+- Frontend: React 18, Vite, Tailwind CSS, React Router, Socket.IO client.
+- Backend: Node.js, Express, PostgreSQL, JWT auth, RBAC middleware, Socket.IO notifications.
+- Storage: local filesystem uploads under `backend/uploads`, exposed by the backend at `/local-uploads`.
+- AI service: Python FastAPI service for image tags, face embeddings, face matches, and the Photos of Me gallery.
+- Database: PostgreSQL schema in `backend/db/schema.sql`.
 
-```
+## Project Structure
+
+```text
 CIG_DEV_PS/
-├── .gitattributes                  # Line-ending rules (LF normalized across OS)
-├── .gitignore                      # Files excluded from git (see section below)
-│
-├── ai-service/                     # Python FastAPI — AI inference microservice
-│   ├── main.py                     # FastAPI app: image tagging + face extraction endpoints
-│   ├── requirements.txt            # Python dependencies
-│   └── tests/
-│       ├── conftest.py             # Pytest fixtures
-│       └── test_main.py            # AI service unit tests
-│
-├── backend/                        # Node.js / Express REST API
-│   ├── .env.example                # Environment variable template (safe to commit)
-│   ├── jest.config.js              # Jest test configuration
-│   ├── migrate.js                  # Database migration runner
-│   ├── package.json                # Node dependencies & scripts
-│   ├── package-lock.json           # Locked dependency tree
-│   │
-│   ├── db/
-│   │   └── schema.sql              # PostgreSQL schema (tables, indexes, constraints)
-│   │
-│   ├── src/
-│   │   ├── app.js                  # Express app factory (middleware, routes, S3, AI client)
-│   │   ├── constants.js            # Shared enums: ROLES, VISIBILITIES, MEDIA_TYPES etc.
-│   │   ├── server.js               # HTTP + WebSocket server entry point
-│   │   ├── socket.js               # Socket.IO real-time notification setup
-│   │   │
-│   │   ├── controllers/
-│   │   │   ├── aiController.js     # AI tagging & face-match request handlers
-│   │   │   ├── authController.js   # Register / Login (4-role system)
-│   │   │   ├── eventController.js  # Event CRUD handlers
-│   │   │   ├── mediaController.js  # Media upload / delete / presign handlers
-│   │   │   └── searchController.js # Full-text event + media search handlers
-│   │   │
-│   │   ├── db/
-│   │   │   └── pool.js             # PostgreSQL connection pool (pg)
-│   │   │
-│   │   ├── errors/
-│   │   │   └── ApiError.js         # Custom error class with HTTP status codes
-│   │   │
-│   │   ├── middleware/
-│   │   │   ├── authenticate.js     # JWT verification middleware
-│   │   │   ├── authorizeRoles.js   # Role-based access control middleware
-│   │   │   └── errorHandler.js     # Global error + 404 handler
-│   │   │
-│   │   ├── repositories/
-│   │   │   ├── aiRepository.js     # DB queries for AI tags & face embeddings
-│   │   │   ├── eventRepository.js  # DB queries for events
-│   │   │   ├── interactionRepository.js # DB queries for likes/interactions
-│   │   │   ├── mediaRepository.js  # DB queries for media items
-│   │   │   └── userRepository.js   # DB queries for users
-│   │   │
-│   │   ├── routes/
-│   │   │   ├── aiRoutes.js         # /api/ai routes
-│   │   │   ├── authRoutes.js       # /api/auth routes
-│   │   │   ├── eventRoutes.js      # /api/events routes
-│   │   │   ├── mediaRoutes.js      # /api/media routes
-│   │   │   └── searchRoutes.js     # /api/search routes
-│   │   │
-│   │   ├── services/
-│   │   │   ├── aiInferenceClient.js    # HTTP client to call the Python AI service
-│   │   │   └── notificationService.js  # Real-time notification service (Socket.IO)
-│   │   │
-│   │   └── utils/
-│   │       ├── asyncHandler.js     # Wraps async route handlers to forward errors
-│   │       ├── cosineSimilarity.js # Vector math for face-embedding comparison
-│   │       ├── date.js             # Date formatting helpers
-│   │       ├── mediaKeys.js        # S3 object key generators
-│   │       ├── password.js         # bcrypt hash & verify
-│   │       ├── s3Service.js        # AWS S3 presigned URL generation
-│   │       ├── token.js            # JWT sign & verify
-│   │       ├── validators.js       # Input validation (roles, email, media types etc.)
-│   │       └── watermark.js        # Image watermarking utility
-│   │
-│   ├── tests/
-│   │   ├── ai.test.js              # Integration tests — AI endpoints
-│   │   ├── auth.test.js            # Integration tests — Auth endpoints
-│   │   ├── events.test.js          # Integration tests — Events endpoints
-│   │   ├── media.test.js           # Integration tests — Media endpoints
-│   │   ├── watermark.test.js       # Unit tests — Watermark utility
-│   │   └── helpers/
-│   │       └── testApp.js          # Test app factory with in-memory DB
-│   │
-│   └── uploads/
-│       └── .gitkeep                # Keeps uploads/ folder in git (actual files ignored)
-│
-└── frontend/                       # React 18 + Vite SPA
-    ├── index.html                  # Vite HTML entry point
-    ├── babel.config.cjs            # Babel config (for Jest)
-    ├── jest.config.cjs             # Jest config (jsdom environment)
-    ├── postcss.config.js           # PostCSS config (for Tailwind)
-    ├── tailwind.config.js          # Tailwind CSS configuration
-    ├── vite.config.js              # Vite build configuration
-    ├── package.json                # Frontend dependencies & scripts
-    ├── package-lock.json           # Locked dependency tree
-    │
-    └── src/
-        ├── main.jsx                # React app entry (mounts <App />)
-        ├── App.jsx                 # Root component — BrowserRouter + role-based routes
-        ├── styles.css              # Global styles
-        │
-        ├── api/
-        │   └── client.js           # Fetch wrapper, auth token storage (localStorage)
-        │
-        ├── components/
-        │   ├── AdvancedSearchBar.jsx    # Search bar with filters
-        │   ├── AuthForms.jsx            # Login + Register forms
-        │   ├── CreateEventForm.jsx      # Event creation form
-        │   ├── EventDashboard.jsx       # Main dashboard view
-        │   ├── MediaGrid.jsx            # Photo/video grid display
-        │   ├── PhotosOfMeGallery.jsx    # Face-match personal gallery
-        │   ├── ProfileSelfieSection.jsx # Selfie upload for face recognition
-        │   ├── ProtectedRoute.jsx       # Role-based route guard
-        │   └── UploadDropzone.jsx       # Drag-and-drop media upload
-        │
-        ├── hooks/
-        │   └── useSocketNotifications.js # Socket.IO real-time notifications hook
-        │
-        ├── __tests__/
-        │   ├── AdvancedSearchBar.test.jsx
-        │   ├── App.test.jsx
-        │   ├── MediaGrid.test.jsx
-        │   ├── PhotosOfMeGallery.test.jsx
-        │   ├── ProfileSelfieSection.test.jsx
-        │   └── UploadDropzone.test.jsx
-        │
-        └── test/
-            ├── setupTests.js       # Jest + Testing Library global setup
-            └── styleMock.js        # CSS module mock for Jest
+  backend/
+    db/schema.sql
+    src/
+      controllers/
+      middleware/
+      repositories/
+      routes/
+      services/
+      utils/
+    uploads/
+    Dockerfile
+  frontend/
+    src/
+      api/
+      components/
+      hooks/
+      __tests__/
+    Dockerfile
+  ai-service/
+    main.py
+    requirements.txt
+  docker-compose.yml
 ```
 
----
+## Roles
 
-## 🚫 Files Ignored by Git (Not Pushed)
+- Admin: full event, media, private gallery, and platform management access.
+- Photographer: can create events and upload media; can run AI tagging and face matching.
+- Club Member: can view public and private events, interact with media, and use Photos of Me.
+- Viewer: can view public events and public media.
 
-The following are excluded via [`.gitignore`](.gitignore) and were **never committed**:
+Frontend route guards use these role paths:
 
-| Path | Reason |
-|---|---|
-| `backend/.env` | Contains JWT secret, DB password, AWS keys |
-| `frontend/.env` | Contains API URL config |
-| `backend/node_modules/` | 200MB+ of installed packages — run `npm install` |
-| `frontend/node_modules/` | 300MB+ of installed packages — run `npm install` |
-| `backend/uploads/events/` | User-uploaded photos/videos (runtime data) |
-| `backend/uploads/users/` | User profile selfies (runtime data) |
-| `ai-service/__pycache__/` | Python bytecode cache — auto-generated |
-| `.pytest_cache/` | Pytest internal cache |
-| `frontend/dist/` | Vite production build output |
-| `*.log` | Runtime log files |
-| `.vscode/`, `.idea/` | Personal editor settings |
-| `*.pem`, `*.key`, `*.cert` | SSL certificates and private keys |
+- `/admin`
+- `/photographer`
+- `/member`
+- `/`
 
-> ✅ `backend/.env.example` **is committed** — it's the safe template showing all required keys without real values.
+## Features by Phase
 
----
+Phase 1:
 
-## ⚙️ Tech Stack
+- User registration and login with JWT.
+- Event CRUD foundation.
+- PostgreSQL schema and repository layer.
+- React dashboard and protected route foundation.
 
-| Layer | Technology |
-|---|---|
-| Frontend | React 18, Vite, Tailwind CSS, Socket.IO client |
-| Backend | Node.js, Express, PostgreSQL (pg), JWT, AWS S3 |
-| AI Service | Python, FastAPI, face recognition / image tagging |
-| Auth | JWT tokens, bcrypt passwords, 4-role RBAC |
-| Real-time | Socket.IO |
-| Testing | Jest, React Testing Library, Pytest |
+Phase 2:
 
----
+- Media upload flow.
+- Event media listing.
+- S3-style media object keys and validation.
+- Backend media APIs and frontend upload/gallery components.
 
-## 👥 Role System
+Phase 3:
 
-| Role | Route | Access |
-|---|---|---|
-| `Admin` | `/admin` | Full platform management |
-| `Photographer` | `/photographer` | Upload and manage media |
-| `Club Member` | `/member` | View private events & media |
-| `Viewer` | `/` | Public events only (default) |
+- Local storage migration for uploads and downloads.
+- Automatic image watermarking on download.
+- Four-role RBAC across database, Express middleware, and React routes.
+- AI image tagging, face recognition, and Photos of Me.
+- Likes, favorites, comments, and real-time interaction notifications.
 
----
+Phase 4:
 
-## 🚀 Getting Started
+- Infinite scrolling event gallery.
+- Docker setup for Postgres, Express backend, and React frontend.
+- Final project documentation.
 
-### 1. Backend
+## Run with Docker
+
+Start the core stack from the repository root:
 
 ```bash
-cd backend
-cp .env.example .env        # Fill in your real credentials
-npm install
-node migrate.js             # Run DB migrations
-npm run dev                 # Start Express server (port 5000)
+docker-compose up --build
 ```
 
-### 2. AI Service
+Services:
+
+- Frontend: `http://localhost:5173`
+- Backend API: `http://localhost:5000`
+- Postgres: `localhost:5432`
+
+The backend container runs `node migrate.js` before starting the API. Uploaded files are stored in `backend/uploads` on your host machine through this compose volume:
+
+```yaml
+./backend/uploads:/app/uploads
+```
+
+That keeps uploaded photos and videos available after container restarts.
+
+The compose file points `AI_SERVICE_BASE_URL` at `http://host.docker.internal:8000`. If you want AI tagging and face recognition while using Docker, run the AI service locally on port `8000`.
+
+## Run the AI Service Locally
 
 ```bash
 cd ai-service
 python -m venv .venv
-.venv\Scripts\activate      # Windows
+.venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn main:app --reload   # Start FastAPI (port 8000)
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-### 3. Frontend
+## Run Without Docker
+
+Backend:
+
+```bash
+cd backend
+copy .env.example .env
+npm install
+node migrate.js
+npm run dev
+```
+
+Frontend:
 
 ```bash
 cd frontend
 npm install
-npm run dev                 # Start Vite dev server (port 5173)
+npm run dev
 ```
 
----
-
-## 🧪 Running Tests
+AI service:
 
 ```bash
-# Backend tests
-cd backend && npm test
-
-# Frontend tests
-cd frontend && npm test
-
-# AI service tests
-cd ai-service && pytest
+cd ai-service
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
----
+## Environment
 
-## 📋 Environment Variables
-
-Copy `backend/.env.example` to `backend/.env` and fill in:
+Important backend variables:
 
 ```env
 PORT=5000
-JWT_SECRET=your-strong-secret-here
-PGUSER=postgres
-PGPASSWORD=your-db-password
-PGHOST=localhost
-PGPORT=5432
-PGDATABASE=event_media_db
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/event_media_platform
+JWT_SECRET=replace-with-a-strong-256-bit-secret
+JWT_EXPIRES_IN=12h
+CORS_ORIGIN=http://localhost:5173
+AI_SERVICE_BASE_URL=http://localhost:8000
+AI_SERVICE_TIMEOUT_MS=15000
+AI_FACE_MATCH_THRESHOLD=0.86
 AWS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=your-key
-AWS_SECRET_ACCESS_KEY=your-secret
-AWS_BUCKET_NAME=your-bucket
-AI_SERVICE_URL=http://127.0.0.1:8000
+AWS_S3_BUCKET=event-media-platform-local
+AWS_S3_PRESIGN_EXPIRES_SECONDS=300
 ```
+
+Local upload URLs are generated by the backend and saved under `backend/uploads`.
+
+## API Highlights
+
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/events`
+- `POST /api/events`
+- `GET /api/events/:eventId/media?limit=12&offset=0`
+- `POST /api/media/presign`
+- `POST /api/media`
+- `GET /api/media/:id/download`
+- `POST /api/media/:id/likes`
+- `POST /api/media/:id/favorites`
+- `GET /api/media/:id/comments`
+- `POST /api/media/:id/comments`
+- `POST /api/ai/media/:id/tags`
+- `POST /api/ai/media/:id/face-matches`
+- `GET /api/media/photos-of-me`
+- `GET /api/search/media`
+
+## Tests
+
+Backend:
+
+```bash
+cd backend
+npm test
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm test
+```
+
+AI service:
+
+```bash
+cd ai-service
+pytest
+```
+
+## Notes
+
+- Runtime media files are ignored by git except for `backend/uploads/.gitkeep`.
+- The Docker Postgres data is stored in the named volume `postgres_data`.
+- The gallery keeps the existing event media API response compatible while adding `pagination` metadata for infinite scrolling.

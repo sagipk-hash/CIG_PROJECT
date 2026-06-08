@@ -122,7 +122,12 @@ async function createMedia(db, media) {
   return mapMedia(result.rows[0]);
 }
 
-async function listByEvent(db, eventId, currentUserId) {
+async function listByEvent(db, eventId, currentUserId, limit, offset = 0) {
+  const paginationClause = Number.isInteger(limit) ? "LIMIT $3 OFFSET $4" : "";
+  const values = Number.isInteger(limit)
+    ? [eventId, currentUserId || null, limit, offset]
+    : [eventId, currentUserId || null];
+
   const result = await db.query(
     `
       SELECT
@@ -139,8 +144,9 @@ async function listByEvent(db, eventId, currentUserId) {
       ${mediaCurrentUserJoins(2)}
       WHERE m.event_id = $1
       ORDER BY m.created_at DESC, m.id ASC
+      ${paginationClause}
     `,
-    [eventId, currentUserId || null]
+    values
   );
 
   return result.rows.map(mapMedia);
