@@ -1,6 +1,6 @@
 export const AUTH_STORAGE_KEY = "eventMediaAuth";
-export const API_BASE_URL =
-  (typeof window !== "undefined" && window.__EVENT_MEDIA_API_URL__) || "http://localhost:5000";
+// Replace your old export with this:
+export const API_BASE_URL = import.meta.env.VITE_API_URL || "https://cig-project-backend.onrender.com";
 
 export function readStoredAuth() {
   const rawAuth = localStorage.getItem(AUTH_STORAGE_KEY);
