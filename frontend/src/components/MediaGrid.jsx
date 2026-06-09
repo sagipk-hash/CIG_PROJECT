@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Download, Heart, MessageSquare, Star } from "lucide-react";
 import { apiRequest, API_BASE_URL } from "../api/client";
 
-function MediaGrid({ token, selectedEvent, refreshKey }) {
+function MediaGrid({ token, selectedEvent, refreshKey, currentUser }) {
+  console.log("[MediaGrid Debug] Component render. currentUser:", currentUser);
   const [mediaItems, setMediaItems] = useState([]);
   const [commentDrafts, setCommentDrafts] = useState({});
   const [error, setError] = useState("");
@@ -62,6 +63,54 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
     URL.revokeObjectURL(url);
   }
 
+  const [openComments, setOpenComments] = useState({});
+
+  async function toggleLike(media) {
+    const wasLiked = media.isLiked || media.likedByCurrentUser;
+    try {
+      const result = await apiRequest(`/api/media/${media.id}/likes`, {
+        method: wasLiked ? "DELETE" : "POST",
+        token
+      });
+      setMediaItems((prev) =>
+        prev.map((item) =>
+          item.id === media.id
+            ? { ...item, isLiked: !wasLiked, likedByCurrentUser: !wasLiked, likeCount: result.likeCount }
+            : item
+        )
+      );
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function toggleFavorite(media) {
+    const wasFavorited = media.isFavorited || media.favoritedByCurrentUser;
+    try {
+      const result = await apiRequest(`/api/media/${media.id}/favorites`, {
+        method: wasFavorited ? "DELETE" : "POST",
+        token
+      });
+      setMediaItems((prev) =>
+        prev.map((item) =>
+          item.id === media.id
+            ? { ...item, isFavorited: !wasFavorited, favoritedByCurrentUser: !wasFavorited, favoriteCount: result.favoriteCount }
+            : item
+        )
+      );
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function toggleComments(media) {
+    setOpenComments((prev) => ({ ...prev, [media.id]: !prev[media.id] }));
+  }
+
+  function openComment(media) {
+    toggleComments(media);
+  }
+
   if (!selectedEvent) {
     return (
       <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-slate-600">
@@ -97,8 +146,10 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {mediaItems.map((media) => (
-              <article key={media.id} className="rounded-lg border border-stone-200 bg-white p-3">
+            {mediaItems.map((media) => {
+              console.log("[MediaGrid Debug] Rendering Media Item:", media);
+              return (
+                <article key={media.id} className="rounded-lg border border-stone-200 bg-white p-3">
                 {media.mediaType === "Image" ? (
                   <img
                     src={getDisplayUrl(media.s3Url)}
@@ -115,6 +166,55 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
                     <h3 className="truncate text-sm font-semibold">{media.originalFilename}</h3>
                     <p className="mt-1 text-xs text-slate-500">{media.mediaType}</p>
                   </div>
+                </div>
+
+                <div className="mt-3 flex items-center gap-2 border-t border-stone-100 pt-3">
+                  {/* Like Button */}
+                  <button
+                    type="button"
+                    onClick={() => toggleLike(media)}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold border border-stone-300 transition ${
+                      media.isLiked
+                        ? "bg-red-50 text-red-600 border-red-200"
+                        : "text-slate-600 hover:bg-stone-50"
+                    }`}
+                    aria-label={media.isLiked ? "Unlike" : "Like"}
+                  >
+                    <Heart
+                      className="h-4 w-4"
+                      fill={media.isLiked ? "currentColor" : "none"}
+                    />
+                    <span>{media.likeCount || 0}</span>
+                  </button>
+
+                  {/* Favorite Button */}
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(media)}
+                    className="inline-flex h-9 items-center justify-center rounded-md border border-stone-300 px-2 text-slate-700 hover:border-mint hover:text-mint"
+                    aria-label={media.isFavorited ? "Unfavorite" : "Favorite"}
+                  >
+                    <span className="text-sm mr-1">
+                      {media.isFavorited ? "⭐" : "☆"}
+                    </span>
+                    <span className="text-xs font-semibold">Fav</span>
+                  </button>
+
+                  {/* Comment Button */}
+                  <button
+                    type="button"
+                    onClick={() => openComment(media)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-stone-300 px-2 text-xs font-semibold text-slate-700 hover:border-mint hover:text-mint"
+                    aria-label="Toggle comments"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    <span>{media.commentCount || 0}</span>
+                  </button>
+
+                  {/* Spacer */}
+                  <div className="flex-1" />
+
+                  {/* Download Button */}
                   <button 
                     type="button" 
                     onClick={(e) => {
@@ -122,12 +222,14 @@ function MediaGrid({ token, selectedEvent, refreshKey }) {
                       downloadWatermarked(media).catch((e) => setError(e.message));
                     }} 
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-stone-300 text-slate-700 hover:border-mint hover:text-mint"
+                    aria-label="Download watermarked"
                   >
                     <Download className="h-4 w-4" />
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -15,71 +15,72 @@ function getFileMediaType(file) {
 }
 
 function UploadDropzone({ token, selectedEvent, onUploaded }) {
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState("");
+  const [files, setFiles] = useState([]);
   const [error, setError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
   useEffect(() => {
     return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
+      files.forEach((f) => {
+        if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+      });
     };
-  }, [previewUrl]);
+  }, [files]);
 
-  function setFile(file) {
+  function addFiles(fileList) {
     setError("");
+    const newFiles = [];
 
-    if (!file) {
-      return;
+    Array.from(fileList).forEach((file) => {
+      const mediaType = getFileMediaType(file);
+
+      if (mediaType) {
+        newFiles.push({
+          file,
+          previewUrl: URL.createObjectURL(file),
+          status: "queued",
+          error: ""
+        });
+      } else {
+        setError("Some files were skipped because they are not supported");
+      }
+    });
+
+    if (newFiles.length > 0) {
+      setFiles((prev) => [...prev, ...newFiles]);
     }
-
-    const mediaType = getFileMediaType(file);
-
-    if (!mediaType) {
-      setError("Only image and video files are supported");
-      return;
-    }
-
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
-
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
   }
 
   function handleDrop(event) {
     event.preventDefault();
     setIsDragging(false);
-    setFile(event.dataTransfer.files[0]);
+    addFiles(event.dataTransfer.files);
   }
 
-  function clearSelection() {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
+  function removeFile(index) {
+    setFiles((prev) => {
+      const target = prev[index];
+      if (target && target.previewUrl) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((_, i) => i !== index);
+    });
+  }
 
-    setSelectedFile(null);
-    setPreviewUrl("");
+  function clearAll() {
+    files.forEach((f) => {
+      if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+    });
+    setFiles([]);
     setError("");
   }
 
-  async function uploadFile() {
-    if (!selectedEvent) {
-      setError("Select an event before uploading media");
-      return;
-    }
-
-    if (!selectedFile) {
-      setError("Choose a file before uploading");
-      return;
-    }
-
-    setError("");
-    setIsUploading(true);
+  async function uploadSingle(index, fileEntry) {
+    // Mark this specific file as uploading
+    setFiles((prev) =>
+      prev.map((f, idx) => (idx === index ? { ...f, status: "uploading", error: "" } : f))
+    );
 
     try {
       const presignedUpload = await apiRequest("/api/media/presign", {
@@ -87,16 +88,16 @@ function UploadDropzone({ token, selectedEvent, onUploaded }) {
         token,
         body: {
           eventId: selectedEvent.id,
-          fileName: selectedFile.name,
-          contentType: selectedFile.type,
-          fileSize: selectedFile.size
+          fileName: fileEntry.file.name,
+          contentType: fileEntry.file.type,
+          fileSize: fileEntry.file.size
         }
       });
 
       const s3Response = await fetch(presignedUpload.uploadUrl, {
         method: "PUT",
         headers: presignedUpload.headers,
-        body: selectedFile
+        body: fileEntry.file
       });
 
       if (!s3Response.ok) {
@@ -111,19 +112,63 @@ function UploadDropzone({ token, selectedEvent, onUploaded }) {
           objectKey: presignedUpload.objectKey,
           s3Url: presignedUpload.s3Url,
           mediaType: presignedUpload.mediaType,
-          originalFilename: selectedFile.name,
-          contentType: selectedFile.type
+          originalFilename: fileEntry.file.name,
+          contentType: fileEntry.file.type
         }
       });
 
-      clearSelection();
-      onUploaded();
+      setFiles((prev) =>
+        prev.map((f, idx) => (idx === index ? { ...f, status: "done" } : f))
+      );
     } catch (requestError) {
-      setError(requestError.message);
+      setFiles((prev) =>
+        prev.map((f, idx) => (idx === index ? { ...f, status: "error", error: requestError.message } : f))
+      );
+      throw requestError;
+    }
+  }
+
+  async function uploadAll() {
+    if (!selectedEvent) {
+      setError("Select an event before uploading media");
+      return;
+    }
+
+    const queued = files.filter((f) => f.status === "queued");
+    if (queued.length === 0) {
+      setError("Choose files before uploading");
+      return;
+    }
+
+    setError("");
+    setIsUploading(true);
+
+    // Start all uploads concurrently
+    const uploadPromises = files.map((fileEntry, index) => {
+      if (fileEntry.status === "queued") {
+        return uploadSingle(index, fileEntry);
+      }
+      return Promise.resolve();
+    });
+
+    try {
+      await Promise.all(uploadPromises);
+      // Clean up successfully uploaded files from state
+      setFiles((prev) => {
+        prev.forEach((f) => {
+          if (f.status === "done" && f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+        });
+        return prev.filter((f) => f.status !== "done");
+      });
+      onUploaded();
+    } catch (err) {
+      // Keep failed files in queue with their error messages
     } finally {
       setIsUploading(false);
     }
   }
+
+  const queuedCount = files.filter((f) => f.status === "queued").length;
 
   return (
     <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-panel">
@@ -152,39 +197,80 @@ function UploadDropzone({ token, selectedEvent, onUploaded }) {
           aria-label="Upload media"
           type="file"
           accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
+          multiple
           className="sr-only"
-          onChange={(event) => setFile(event.target.files[0])}
+          onChange={(event) => addFiles(event.target.files)}
         />
       </label>
 
-      {previewUrl && selectedFile ? (
-        <div className="mt-4 rounded-lg border border-stone-200 p-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">{selectedFile.name}</p>
-              <p className="mt-1 text-xs text-slate-500">{getFileMediaType(selectedFile)}</p>
-            </div>
-            <button
-              type="button"
-              onClick={clearSelection}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-stone-300 text-slate-600 hover:border-coral hover:text-red-800"
-              aria-label="Clear selected media"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+      {/* Queued Files Preview Strip */}
+      {files.length > 0 ? (
+        <div className="mt-4 space-y-2 max-h-60 overflow-y-auto">
+          <div className="flex justify-between items-center pb-1 border-b border-stone-100">
+            <span className="text-xs font-semibold text-slate-500">
+              {files.length} file{files.length !== 1 ? "s" : ""} queued
+            </span>
+            {!isUploading && (
+              <button
+                type="button"
+                onClick={clearAll}
+                className="text-[10px] text-red-500 hover:underline"
+              >
+                Clear all
+              </button>
+            )}
           </div>
-
-          {selectedFile.type.startsWith("image/") ? (
-            <img
-              src={previewUrl}
-              alt="Selected media preview"
-              className="mt-3 aspect-video w-full rounded-md object-cover"
-            />
-          ) : (
-            <video src={previewUrl} controls className="mt-3 aspect-video w-full rounded-md object-cover">
-              <track kind="captions" />
-            </video>
-          )}
+          {files.map((entry, index) => (
+            <div
+              key={entry.previewUrl}
+              className="flex items-center gap-3 rounded-lg border border-stone-200 p-2"
+            >
+              {entry.file.type.startsWith("image/") ? (
+                <img
+                  src={entry.previewUrl}
+                  alt={entry.file.name}
+                  className="h-10 w-10 shrink-0 rounded-md object-cover"
+                />
+              ) : (
+                <video
+                  src={entry.previewUrl}
+                  className="h-10 w-10 shrink-0 rounded-md object-cover"
+                  muted
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold">{entry.file.name}</p>
+                <p className="text-[10px] text-slate-400">
+                  {(entry.file.size / 1024 / 1024).toFixed(1)} MB
+                </p>
+                {entry.status === "error" && (
+                  <p className="text-[10px] text-red-600 truncate">{entry.error}</p>
+                )}
+              </div>
+              <div className="shrink-0 text-xs font-medium text-slate-500 pr-1">
+                {entry.status === "queued" && "Queued"}
+                {entry.status === "uploading" && (
+                  <span className="text-mint animate-pulse">Uploading...</span>
+                )}
+                {entry.status === "done" && (
+                  <span className="text-emerald-600">✓ Done</span>
+                )}
+                {entry.status === "error" && (
+                  <span className="text-red-600">✗ Failed</span>
+                )}
+              </div>
+              {entry.status === "queued" && !isUploading && (
+                <button
+                  type="button"
+                  onClick={() => removeFile(index)}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-stone-300 text-slate-600 hover:border-coral hover:text-red-800"
+                  aria-label="Remove file"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       ) : null}
 
@@ -196,12 +282,16 @@ function UploadDropzone({ token, selectedEvent, onUploaded }) {
 
       <button
         type="button"
-        onClick={uploadFile}
-        disabled={isUploading || !selectedEvent}
+        onClick={uploadAll}
+        disabled={isUploading || !selectedEvent || queuedCount === 0}
         className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-md bg-mint px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
       >
         <Upload className="h-4 w-4" aria-hidden="true" />
-        {isUploading ? "Uploading" : "Upload to S3"}
+        {isUploading
+          ? "Uploading..."
+          : queuedCount > 0
+            ? `Upload ${queuedCount} file${queuedCount !== 1 ? "s" : ""}`
+            : "Upload to S3"}
       </button>
     </div>
   );
