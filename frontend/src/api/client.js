@@ -1,6 +1,6 @@
 export const AUTH_STORAGE_KEY = "eventMediaAuth";
 export const API_BASE_URL =
-  (typeof window !== "undefined" && window.__EVENT_MEDIA_API_URL__) || "http://localhost:5000";
+  (typeof window !== "undefined" && window.__EVENT_MEDIA_API_URL__) || "http://127.0.0.1:5000";
 
 export function readStoredAuth() {
   const rawAuth = localStorage.getItem(AUTH_STORAGE_KEY);

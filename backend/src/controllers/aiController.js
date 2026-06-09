@@ -17,6 +17,11 @@ const {
   validateFileSize
 } = require("../utils/validators");
 
+const sanitizeImageUrlForAi = (url) => {
+  if (!url) return url;
+  return url.replace("://localhost:5000", "://127.0.0.1:5000");
+};
+
 function canViewPrivateEvents(user) {
   return Boolean(user && PRIVATE_EVENT_ROLES.includes(user.role));
 }
@@ -141,8 +146,8 @@ const createReferenceSelfiePresign = asyncHandler(async (req, res) => {
   try {
     // BYPASS S3: Force the app to upload directly to our local Node server instead
     presignedUpload = {
-      uploadUrl: `http://localhost:5000/local-uploads/${encodeURIComponent(objectKey)}`,
-      s3Url: `http://localhost:5000/local-uploads/${encodeURIComponent(objectKey)}`,
+      uploadUrl: `http://127.0.0.1:5000/local-uploads/${encodeURIComponent(objectKey)}`,
+      s3Url: `http://127.0.0.1:5000/local-uploads/${encodeURIComponent(objectKey)}`,
       objectKey: objectKey
     };
   } catch (error) {
@@ -160,11 +165,13 @@ const updateMyReferenceFace = asyncHandler(async (req, res) => {
   let inferenceResult;
 
   try {
-    inferenceResult = await req.app.locals.aiInferenceClient.extractFace({
-      imageUrl: payload.referenceSelfieUrl
-    });
+    const aiPayload = {
+      imageUrl: sanitizeImageUrlForAi(payload.referenceSelfieUrl)
+    };
+    console.log("[Bridge Audit] Sending to extractFace:", aiPayload);
+    inferenceResult = await req.app.locals.aiInferenceClient.extractFace(aiPayload);
   } catch (error) {
-    console.error("🚨 THE REAL AI ERROR:", error); // <--- ADD THIS LINE!
+    console.error("DETAILED SELFIE EXTRACTION ERROR:", error);
     throw new ApiError(502, "AI face extraction service failed");
   }
 
@@ -176,10 +183,44 @@ const updateMyReferenceFace = asyncHandler(async (req, res) => {
     embedding
   );
 
+  const threshold = Number(process.env.AI_FACE_MATCH_THRESHOLD || 0.86);
+  const matches = [];
+
+  try {
+    const mediaResult = await req.app.locals.db.query(
+      "SELECT id, s3_url FROM media WHERE media_type = 'Image'"
+    );
+
+    for (const mediaRow of mediaResult.rows) {
+      try {
+        const mediaInference = await req.app.locals.aiInferenceClient.extractFace({
+          imageUrl: sanitizeImageUrlForAi(mediaRow.s3Url)
+        });
+        const mediaEmbedding = validateEmbedding(mediaInference.embedding);
+        const similarity = cosineSimilarity(embedding, mediaEmbedding);
+
+        if (similarity >= threshold) {
+          await aiRepository.upsertMediaUserTag(
+            req.app.locals.db,
+            mediaRow.id,
+            req.user.id,
+            true
+          );
+          matches.push(mediaRow);
+        }
+      } catch (err) {
+        console.warn(`Face matching failed for media ${mediaRow.id}:`, err.message);
+      }
+    }
+  } catch (err) {
+    console.error("Scanning media database for face matching failed:", err);
+  }
+
   res.status(200).json({
     user,
     modelName: inferenceResult.modelName,
-    faceCount: inferenceResult.faceCount
+    faceCount: inferenceResult.faceCount,
+    matches
   });
 });
 
@@ -194,7 +235,7 @@ const generateMediaTags = asyncHandler(async (req, res) => {
 
   try {
     inferenceResult = await req.app.locals.aiInferenceClient.tagImage({
-      imageUrl: media.s3Url
+      imageUrl: sanitizeImageUrlForAi(media.s3Url)
     });
   } catch (error) {
     throw new ApiError(502, "AI image tagging service failed");
@@ -225,7 +266,7 @@ const matchMediaFaces = asyncHandler(async (req, res) => {
 
   try {
     inferenceResult = await req.app.locals.aiInferenceClient.extractFace({
-      imageUrl: media.s3Url
+      imageUrl: sanitizeImageUrlForAi(media.s3Url)
     });
   } catch (error) {
     throw new ApiError(502, "AI face extraction service failed");

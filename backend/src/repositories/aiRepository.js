@@ -170,6 +170,35 @@ async function searchMedia(db, filters) {
     `);
   }
 
+  if (filters.eventName) {
+    values.push(`%${filters.eventName.toLowerCase()}%`);
+    whereClauses.push(`LOWER(e.name) LIKE $${values.length}`);
+  }
+
+  if (filters.userName) {
+    values.push(`%${filters.userName.toLowerCase()}%`);
+    whereClauses.push(`LOWER(u.name) LIKE $${values.length}`);
+  }
+
+  if (filters.startDate) {
+    values.push(filters.startDate);
+    whereClauses.push(`m.created_at >= $${values.length}`);
+  }
+
+  if (filters.endDate) {
+    values.push(filters.endDate);
+    whereClauses.push(`m.created_at <= $${values.length}`);
+  }
+
+  if (filters.tags && filters.tags.length > 0) {
+    const lowercaseTags = filters.tags.map((t) => t.toLowerCase());
+    values.push(lowercaseTags);
+    whereClauses.push(`EXISTS (
+      SELECT 1 FROM media_tags mt
+      WHERE mt.media_id = m.id AND LOWER(mt.tag_name) = ANY($${values.length}::text[])
+    )`);
+  }
+
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
   const result = await db.query(

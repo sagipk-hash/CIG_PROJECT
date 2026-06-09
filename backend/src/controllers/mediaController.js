@@ -3,6 +3,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const eventRepository = require("../repositories/eventRepository");
 const mediaRepository = require("../repositories/mediaRepository");
 const interactionRepository = require("../repositories/interactionRepository");
+const aiRepository = require("../repositories/aiRepository");
 const { buildMediaObjectKey } = require("../utils/mediaKeys");
 const { createWatermarkedImage } = require("../utils/watermark");
 const { PRIVATE_EVENT_ROLES, ROLES, MEDIA_TYPES } = require("../constants");
@@ -20,6 +21,11 @@ const {
   validateS3Url,
   isUniqueViolation
 } = require("../utils/validators");
+
+const sanitizeImageUrlForAi = (url) => {
+  if (!url) return url;
+  return url.replace("://localhost:5000", "://127.0.0.1:5000");
+};
 
 function canViewPrivateEvents(user) {
   return Boolean(user && PRIVATE_EVENT_ROLES.includes(user.role));
@@ -138,8 +144,8 @@ const createPresignedUpload = asyncHandler(async (req, res) => {
 
   try {
     presignedUpload = {
-      uploadUrl: `http://localhost:5000/local-uploads/${encodeURIComponent(objectKey)}`,
-      s3Url: `http://localhost:5000/local-uploads/${encodeURIComponent(objectKey)}`,
+      uploadUrl: `http://127.0.0.1:5000/local-uploads/${encodeURIComponent(objectKey)}`,
+      s3Url: `http://127.0.0.1:5000/local-uploads/${encodeURIComponent(objectKey)}`,
       objectKey: objectKey
     };
   } catch (error) {
@@ -184,6 +190,32 @@ const completeUpload = asyncHandler(async (req, res) => {
     }
     throw error;
   }
+
+  let tags = [];
+  if (media.mediaType === MEDIA_TYPES.IMAGE) {
+    try {
+      const inferenceResult = await req.app.locals.aiInferenceClient.tagImage({
+        imageUrl: sanitizeImageUrlForAi(media.s3Url)
+      });
+      const rawTags = Array.isArray(inferenceResult.tags) ? inferenceResult.tags : [];
+      const formattedTags = rawTags
+        .map((tag) => ({
+          tagName: typeof tag.tagName === "string" ? tag.tagName.trim() : "",
+          confidence: Number(tag.confidence || 0)
+        }))
+        .filter((t) => t.tagName);
+
+      const savedTags = await aiRepository.replaceMediaTags(db, media.id, formattedTags);
+      tags = savedTags.map((tag) => ({
+        tagName: tag.tagName,
+        confidence: tag.confidence
+      }));
+    } catch (aiError) {
+      console.error("AI smart tagging failed during upload:", aiError);
+      tags = [];
+    }
+  }
+  media.tags = tags;
 
   res.status(201).json({ media });
 });

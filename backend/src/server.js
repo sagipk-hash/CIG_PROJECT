@@ -8,7 +8,7 @@ const { createSocketNotificationService } = require("./services/notificationServ
 const port = Number(process.env.PORT || 4000);
 const app = createApp({ db: pool });
 
-const server = app.listen(port, () => {
+const server = app.listen(port, "0.0.0.0", () => {
   console.log(`Event Media Platform API listening on port ${port}`);
 });
 const io = initializeSocket(server, {

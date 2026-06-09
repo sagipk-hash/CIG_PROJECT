@@ -52,13 +52,39 @@ const searchMedia = asyncHandler(async (req, res) => {
     throw new ApiError(401, "Authentication required");
   }
 
+  // Parse new optional search filters
+  const eventName = getTrimmedQueryParam(req.query.event_name, "event_name", 120);
+  const userName = getTrimmedQueryParam(req.query.user_name, "user_name", 120);
+  const startDate = getTrimmedQueryParam(req.query.start_date, "start_date", 50);
+  const endDate = getTrimmedQueryParam(req.query.end_date, "end_date", 50);
+
+  let tagsArray = [];
+  const rawTags = req.query.tags || req.query["tags[]"];
+  if (Array.isArray(rawTags)) {
+    tagsArray = rawTags.map((t) => String(t).trim()).filter(Boolean);
+  } else if (typeof rawTags === "string" && rawTags) {
+    tagsArray = rawTags.split(",").map((t) => t.trim()).filter(Boolean);
+  }
+
+  const tags = tagsArray.slice(0, 20).map((t) => {
+    if (t.length > 120) {
+      throw new ApiError(400, "Tag must be 120 characters or fewer");
+    }
+    return t;
+  });
+
   const media = await aiRepository.searchMedia(req.app.locals.db, {
     q,
     tag,
     eventId,
     photosOfMeUserId: photosOfMe ? req.user.id : "",
     canViewPrivate: canViewPrivateEvents(req.user),
-    currentUserId: req.user ? req.user.id : null
+    currentUserId: req.user ? req.user.id : null,
+    eventName,
+    userName,
+    startDate,
+    endDate,
+    tags
   });
 
   res.status(200).json({ media });

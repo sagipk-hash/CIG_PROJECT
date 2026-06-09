@@ -148,7 +148,10 @@ function EventDashboard({ auth, onLogout, onUserUpdate }) {
           <ProfileSelfieSection
             token={auth.token}
             user={auth.user}
-            onProfileUpdated={onUserUpdate}
+            onProfileUpdated={(updatedUser) => {
+              onUserUpdate(updatedUser);
+              refreshMedia();
+            }}
           />
           <PhotosOfMeGallery token={auth.token} refreshKey={mediaRefreshKey} />
           {canCreateEvents ? (
